@@ -2,19 +2,279 @@
 <html lang="ja">
 <head>
   <meta charset="utf-8" />
-  <title>MediaPipe Face Game</title>
-  <style>
-    body { font-family: sans-serif; margin: 20px; }
-    video { width: 320px; max-width: 100%; border: 1px solid #ccc; display: block; }
-    canvas { border: 1px solid #333; display: block; margin-top: 12px; }
-  </style>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Photo-to-Body 3D Autobattler</title>
+  <link rel="stylesheet" href="./styles.css" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.169.0/build/three.module.js",
+        "cannon-es": "https://cdn.jsdelivr.net/npm/cannon-es@0.20.0/dist/cannon-es.js"
+      }
+    }
+  </script>
 </head>
 <body>
-  <button id="start">カメラ開始</button>
-  <pre id="status">待機中</pre>
-  <video id="video" autoplay playsinline></video>
-  <canvas id="game" width="640" height="240"></canvas>
+  <div class="app">
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-mark"></span>
+        <div>
+          <h1>Photo-to-Body 3D Autobattler</h1>
+          <p class="subtitle">DEMO — モノクローム物理演算オートバトラー（サウンド・保存なし）</p>
+        </div>
+      </div>
 
-  <script type="module" src="./game.js"></script>
+      <nav class="tabs" aria-label="シーン切替">
+        <button class="tab active" data-tab="create">1. CREATE</button>
+        <button class="tab" data-tab="forge">2. FORGE (FUSION)</button>
+        <button class="tab" data-tab="battle">3. BATTLE (1vs1)</button>
+      </nav>
+    </header>
+
+    <main class="main">
+      <!-- 1. CREATE -->
+      <section id="view-create" class="view active">
+        <div class="create-grid">
+          <!-- 左：Webカメラ -->
+          <div class="panel">
+            <div class="panel-head">
+              <h2>Webカメラ撮影（MediaPipe）</h2>
+              <span class="badge" id="camera-badge">OFF</span>
+            </div>
+            <div class="video-box">
+              <video id="camera-video" autoplay playsinline muted></video>
+              <div class="video-overlay" id="video-placeholder">
+                カメラなしでも右のデバッグスライダーでテストできます
+              </div>
+            </div>
+            <p class="status-text" id="camera-status">待機中</p>
+            <div class="btn-row">
+              <button class="btn" id="btn-cam-start">カメラ開始</button>
+              <button class="btn btn-outline" id="btn-cam-capture" disabled>撮影して反映</button>
+              <button class="btn btn-outline" id="btn-cam-stop" disabled>停止</button>
+            </div>
+            <label class="toggle-line">
+              <input type="checkbox" id="chk-live-sync" checked />
+              カメラ起動中は顔の特徴をリアルタイム反映する
+            </label>
+          </div>
+
+          <!-- 中央：3Dプレビュー -->
+          <div class="panel preview-panel">
+            <div class="panel-head">
+              <h2>3Dプレビュー</h2>
+              <span class="hint">ドラッグで回転</span>
+            </div>
+            <div class="canvas-wrap">
+              <canvas id="create-canvas"></canvas>
+            </div>
+            <div class="stats-strip" id="create-stats"></div>
+          </div>
+
+          <!-- 右：デバッグ用スライダー & 生成 -->
+          <div class="panel">
+            <div class="panel-head">
+              <h2>パラメータ調整（デバッグ用）</h2>
+              <button class="btn btn-small btn-outline" id="btn-randomize">ランダム</button>
+            </div>
+
+            <div class="sliders">
+              <div class="slider-item">
+                <div class="slider-label">
+                  <span>目のサイズ → <strong>頭の大きさ</strong></span>
+                  <span id="val-eyeSize">0.50</span>
+                </div>
+                <input type="range" id="slider-eyeSize" min="0" max="1" step="0.01" value="0.5" />
+              </div>
+
+              <div class="slider-item">
+                <div class="slider-label">
+                  <span>口の大きさ → <strong>胴体の幅</strong></span>
+                  <span id="val-mouthSize">0.50</span>
+                </div>
+                <input type="range" id="slider-mouthSize" min="0" max="1" step="0.01" value="0.5" />
+              </div>
+
+              <div class="slider-item">
+                <div class="slider-label">
+                  <span>眉毛の角度 → <strong>かくばり度合い</strong></span>
+                  <span id="val-browAngle">0.50</span>
+                </div>
+                <input type="range" id="slider-browAngle" min="0" max="1" step="0.01" value="0.5" />
+              </div>
+
+              <div class="slider-item">
+                <div class="slider-label">
+                  <span>鼻の大きさ → <strong>手のリーチ</strong></span>
+                  <span id="val-noseSize">0.50</span>
+                </div>
+                <input type="range" id="slider-noseSize" min="0" max="1" step="0.01" value="0.5" />
+              </div>
+
+              <div class="slider-item random-leg-row">
+                <div class="slider-label">
+                  <span>足の長さ（生成時にランダム決定）</span>
+                  <span id="val-legLength">0.50</span>
+                </div>
+                <button type="button" class="btn btn-small btn-outline" id="btn-reroll-leg">足の長さを再抽選</button>
+              </div>
+
+              <div class="slider-item">
+                <div class="slider-label">
+                  <span>表情（スケール・勢い・バランス）</span>
+                </div>
+                <select id="select-expression" class="select">
+                  <option value="neutral">ニュートラル</option>
+                  <option value="happy">笑顔</option>
+                  <option value="angry">怒り</option>
+                  <option value="surprised">驚き</option>
+                  <option value="sad">悲しみ</option>
+                </select>
+              </div>
+            </div>
+
+            <hr class="divider" />
+
+            <div class="save-form">
+              <label for="char-name">キャラクター名</label>
+              <input type="text" id="char-name" class="input" placeholder="例: FACE-01" maxlength="20" />
+              <div class="btn-row">
+                <button class="btn btn-full" id="btn-save-char">この「からだ」を登録</button>
+              </div>
+              <p class="status-text" id="create-feedback"></p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 2. FORGE / FUSION -->
+      <section id="view-forge" class="view">
+        <div class="forge-grid">
+          <div class="panel">
+            <div class="panel-head">
+              <h2>部位ごとの合体（Fusion）</h2>
+              <span class="badge">A × B</span>
+            </div>
+
+            <div class="parent-selects">
+              <div>
+                <label for="forge-parent-a">親キャラクター A</label>
+                <select id="forge-parent-a" class="select"></select>
+              </div>
+              <div>
+                <label for="forge-parent-b">親キャラクター B</label>
+                <select id="forge-parent-b" class="select"></select>
+              </div>
+            </div>
+
+            <div class="face-collage-strip" aria-label="顔テクスチャ切り貼りプレビュー">
+              <div class="face-thumb">
+                <canvas id="forge-face-a" width="256" height="256"></canvas>
+                <span>親 A</span>
+              </div>
+              <div class="collage-plus">+</div>
+              <div class="face-thumb">
+                <canvas id="forge-face-b" width="256" height="256"></canvas>
+                <span>親 B</span>
+              </div>
+              <div class="collage-plus">→</div>
+              <div class="face-thumb face-thumb-result">
+                <canvas id="forge-face-ab" width="256" height="256"></canvas>
+                <span>子 AB</span>
+              </div>
+            </div>
+
+            <div class="fusion-table" id="fusion-controls"></div>
+
+            <div class="save-form">
+              <label for="forge-name">子キャラクター名（空欄なら A×B）</label>
+              <input type="text" id="forge-name" class="input" placeholder="例: CHILD-AB" maxlength="24" />
+              <button class="btn btn-full" id="btn-forge-create">子キャラクター「AB」を生成</button>
+              <p class="status-text" id="forge-feedback"></p>
+            </div>
+          </div>
+
+          <div class="panel preview-panel">
+            <div class="panel-head">
+              <h2>合体プレビュー（AB）</h2>
+              <span class="hint">ドラッグで回転</span>
+            </div>
+            <div class="canvas-wrap">
+              <canvas id="forge-canvas"></canvas>
+            </div>
+            <div class="stats-strip" id="forge-stats"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 3. BATTLE -->
+      <section id="view-battle" class="view">
+        <div class="panel battle-panel">
+          <div class="battle-controls">
+            <div class="fighter-picker">
+              <span class="swatch swatch-light"></span>
+              <label for="battle-select-a">PLAYER A</label>
+              <select id="battle-select-a" class="select"></select>
+            </div>
+
+            <div class="battle-actions">
+              <button class="btn" id="btn-battle-start">バトル開始</button>
+              <button class="btn btn-outline" id="btn-battle-retry" disabled>再戦</button>
+            </div>
+
+            <div class="fighter-picker">
+              <label for="battle-select-b">PLAYER B</label>
+              <select id="battle-select-b" class="select"></select>
+              <span class="swatch swatch-dark"></span>
+            </div>
+          </div>
+
+          <div class="hud">
+            <div class="hud-side">
+              <div class="hud-meta">
+                <span id="hud-name-a">A</span>
+                <span id="hud-hp-text-a">0 / 0</span>
+              </div>
+              <div class="hp-bar">
+                <div class="hp-fill hp-fill-a" id="hud-hp-bar-a"></div>
+              </div>
+            </div>
+
+            <div class="hud-timer" id="hud-timer">0.0s</div>
+
+            <div class="hud-side">
+              <div class="hud-meta">
+                <span id="hud-hp-text-b">0 / 0</span>
+                <span id="hud-name-b">B</span>
+              </div>
+              <div class="hp-bar hp-bar-right">
+                <div class="hp-fill hp-fill-b" id="hud-hp-bar-b"></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="battle-stage">
+            <canvas id="battle-canvas"></canvas>
+            <div class="winner-banner hidden" id="winner-banner">
+              <div class="winner-box">
+                <p class="winner-label">WINNER</p>
+                <h2 id="winner-name">-</h2>
+                <p class="winner-time" id="winner-time">0.0s</p>
+                <button class="btn" id="btn-winner-rematch">もう一度戦う</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="roster-bar">
+      <div class="roster-title">登録済みキャラクター（メモリ上）</div>
+      <div class="roster-list" id="roster-list"></div>
+    </footer>
+  </div>
+
+  <script type="module" src="./src/main.js"></script>
 </body>
 </html>
